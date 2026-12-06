@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -468,10 +469,17 @@ def test_the_panels_answer_over_http(tmp_path):
 
     from netwatch_dash.app import create_app
 
-    # The captured window is three days old and the request path reads at
-    # real-now, so the window is widened to keep the fixture: this test is about
-    # the panels answering, not about the prune (which its own tests cover).
-    settings = make_settings(tmp_path, fixture_csv(), retention_s="2592000")
+    # The request path reads at real-now, so the retention window has to reach
+    # back to the capture or the prune drops every timestamped marker (and every
+    # minute) before the handlers ever see them. Computed from the fixture's own
+    # end rather than pinned to a number: a fixed "three days" comment was true
+    # when this was written and quietly stopped being true, which is how this
+    # test went red on 2026-12-05 for a change that never touched it. This test
+    # is about the panels answering, not about the prune (its own tests cover it).
+    age_s = int(time.time() - END_OF_WINDOW.timestamp())
+    settings = make_settings(
+        tmp_path, fixture_csv(), retention_s=str(age_s + 3 * 86400)
+    )
     app = create_app(settings)
     # Seed on the test's own thread so the first request does not race the
     # start-up prewarm and read an empty rollup.
