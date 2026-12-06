@@ -11,7 +11,7 @@ steps:
   - label: ":hammer: Build and test (python)"
     key: build
     agents:
-      queue: mac-studio-linux
+      queue: ryzen-linux
     env:
       RELEASE_TARGET: aarch64-apple-darwin
     # Uploaded so the release step can attach what this build produced and
@@ -21,10 +21,10 @@ steps:
     plugins:
       - docker#v5.13.0:
           image: "python:3.13-slim"
-          # The fleet is Apple silicon. Without this, docker resolves a
-          # multi-arch tag to linux/amd64 and runs the whole step emulated (with
-          # a warning, and native modules built for the wrong architecture).
-          platform: linux/arm64
+          # The fleet is x86_64. Without this, docker may resolve a multi-arch
+          # tag to linux/arm64 and run the whole step under QEMU (with a
+          # warning, and native modules built for the wrong architecture).
+          platform: linux/amd64
           workdir: /workdir
           environment:
             - RELEASE_TARGET
@@ -72,14 +72,14 @@ steps:
       - smoke_aarch64_apple_darwin
     if: build.branch == "main"
     agents:
-      queue: mac-studio-linux
+      queue: ryzen-linux
     plugins:
       - docker#v5.13.0:
           image: "python:3.13-slim"
-          # The fleet is Apple silicon. Without this, docker resolves a
-          # multi-arch tag to linux/amd64 and runs the whole step emulated (with
-          # a warning, and native modules built for the wrong architecture).
-          platform: linux/arm64
+          # The fleet is x86_64. Without this, docker may resolve a multi-arch
+          # tag to linux/arm64 and run the whole step under QEMU (with a
+          # warning, and native modules built for the wrong architecture).
+          platform: linux/amd64
           workdir: /workdir
           environment:
             - DOPPLER_TOKEN
