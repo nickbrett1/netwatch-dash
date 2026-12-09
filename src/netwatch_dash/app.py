@@ -42,6 +42,7 @@ from .settings import PROJECT, Settings
 PROBE_DEFAULT_LIMIT = 60  # a 5-hour window at the 300 s cadence
 SPEED_DEFAULT_LIMIT = 20  # a few weeks of daily runs
 LAN_SPEED_DEFAULT_LIMIT = 20  # likewise: a few weeks of daily LAN runs, per peer
+LINK_DEFAULT_LIMIT = 288  # a day of 300 s samples, per peer
 
 
 def healthz_body(
@@ -166,6 +167,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         its own scale rather than two very different capacities on one axis.
         """
         return snap().collection("lan_speed", limit)
+
+    @app.get("/api/links")
+    def api_links(limit: int = Query(LINK_DEFAULT_LIMIT, ge=1, le=5000)) -> dict:
+        """Per-peer NEGOTIATED link speed, loss and RTT (`kind:"link"`).
+
+        The question `/api/lan-speed` cannot answer: a link can carry almost
+        nothing while iperf3 is the only thing asked, and a renegotiation to
+        100 Mb/s is invisible to a WAN test. The answer carries the flat
+        `links` list and `by_peer`, one entry per peer, newest activity first.
+        """
+        return snap().collection("link", limit)
 
     @app.post("/api/rerun/{check}")
     def api_rerun(

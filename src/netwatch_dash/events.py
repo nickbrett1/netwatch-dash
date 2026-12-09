@@ -67,6 +67,12 @@ class EventLog:
     # (`snapshot.Snapshot.lan_peers`), because the reader should not decide how
     # many peers there are.
     lan_speeds: list[dict] = field(default_factory=list)
+    # Per-peer negotiated-link samples (`kind:"link"`): the peer's own ethtool
+    # speed plus a ping from here. Unlike `lan_speed` this is a cadence
+    # measurement, not a daily throughput run, and it is the only signal that
+    # sees a renegotiated link. Flat and ordered by `ts`; grouping is the
+    # consumer's job, for the same reason as `lan_speeds`.
+    links: list[dict] = field(default_factory=list)
     drift: Drift = field(default_factory=Drift)
     lines: int = 0
     size: int | None = None
@@ -87,6 +93,10 @@ class EventLog:
     @property
     def newest_lan_speed(self) -> dict | None:
         return self.lan_speeds[-1] if self.lan_speeds else None
+
+    @property
+    def newest_link(self) -> dict | None:
+        return self.links[-1] if self.links else None
 
 
 def read(path: Path, tail_bytes: int = DEFAULT_TAIL_BYTES) -> EventLog:
@@ -132,7 +142,7 @@ def read(path: Path, tail_bytes: int = DEFAULT_TAIL_BYTES) -> EventLog:
         if record is None:
             continue
         kind = record.get("kind")
-        if kind not in ("probe", "speed", "lan_speed"):
+        if kind not in ("probe", "speed", "lan_speed", "link"):
             continue
         if timestamp(record) is None:
             log.drift.bad_lines += 1
@@ -141,9 +151,11 @@ def read(path: Path, tail_bytes: int = DEFAULT_TAIL_BYTES) -> EventLog:
             "probe": log.probes,
             "speed": log.speeds,
             "lan_speed": log.lan_speeds,
+            "link": log.links,
         }[kind].append(record)
 
     log.probes.sort(key=timestamp)
     log.speeds.sort(key=timestamp)
     log.lan_speeds.sort(key=timestamp)
+    log.links.sort(key=timestamp)
     return log

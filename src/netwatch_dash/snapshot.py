@@ -47,6 +47,12 @@ NOT_STATUS_INPUTS = (
         "is not a path fault. Reported in /api/localise as evidence instead."
     ),
     (
+        "Negotiated link speed (`kind: link`, one sample per peer): the peer's own "
+        "ethtool rate plus a ping from here, drawn on the peer's own tile. Not a "
+        "status input, for the same reason as LAN throughput: it describes one "
+        "wire, not the path the status derives from."
+    ),
+    (
         "LAN throughput (`kind: lan_speed`, one run per peer — NAS, ryzen, …): a "
         "capacity measurement of the wire between our own boxes, reported per "
         "peer in /api/lan-speed and drawn on the drill-in. It is not a status "
@@ -81,6 +87,10 @@ SPEED_FIELDS = ("ts", "dl_mbps", "ul_mbps", "ping_ms", "server")
 # human label ("nas", "ryzen"); it is absent on a single-peer run, so the peer
 # address is the fallback identity.
 LAN_SPEED_FIELDS = ("ts", "peer", "peer_name", "dl_mbps", "ul_mbps")
+# A peer's NEGOTIATED link sample: the rate its own NIC reported, plus this
+# host's ping of it. `duplex` may be absent; `loss_pct`/`rtt_ms` may be absent
+# when the interface was readable but the ping was not — neither is zeroed.
+LINK_FIELDS = ("ts", "peer", "peer_name", "speed_mbps", "duplex", "loss_pct", "rtt_ms")
 
 # How many LAN runs a per-peer group carries in `/api/summary`. The drill-in's
 # chart reads the roomier `/api/lan-speed`; this is only the newest-run-per-peer
@@ -94,6 +104,7 @@ COLLECTIONS = {
     "probe": ("probe_views", "probes"),
     "speed": ("speed_views", "speeds"),
     "lan_speed": ("lan_speed_views", "lan_speeds"),
+    "link": ("link_views", "links"),
 }
 
 
@@ -270,6 +281,14 @@ class Snapshot:
     def lan_speed_age_s(self) -> float | None:
         return self.age_s(self.lan_speed)
 
+    @property
+    def link(self) -> dict | None:
+        return self.events.newest_link
+
+    @property
+    def link_age_s(self) -> float | None:
+        return self.age_s(self.link)
+
     def view(self, record: dict | None, fields: tuple[str, ...]) -> dict | None:
         """A record as the schema describes it, with its age.
 
@@ -300,6 +319,52 @@ class Snapshot:
         return [
             self.view(r, LAN_SPEED_FIELDS) for r in self.events.lan_speeds[-limit:]
         ]
+
+    def link_views(self, limit: int) -> list[dict]:
+        if limit <= 0:
+            return []
+        return [self.view(r, LINK_FIELDS) for r in self.events.links[-limit:]]
+
+    def link_peers(self, limit: int) -> list[dict]:
+        """The link samples grouped by peer, newest activity first.
+
+        Same identity rule as `lan_peers`: the ADDRESS is the peer, the name is
+        only the heading. One entry per peer, carrying its newest sample, the
+        age of that sample, and the runs in the window.
+        """
+        records = self.events.links[-limit:] if limit > 0 else []
+        groups: dict[str, dict] = {}
+        order: list[str] = []
+        for record in records:
+            key = str(record.get("peer") or record.get("peer_name") or "unknown")
+            group = groups.get(key)
+            if group is None:
+                group = groups[key] = {
+                    "key": key,
+                    "name": record.get("peer_name") or None,
+                    "peer": record.get("peer"),
+                    "runs": [],
+                }
+                order.append(key)
+            group["runs"].append(record)
+            group["peer"] = record.get("peer") or group["peer"]
+            group["name"] = record.get("peer_name") or group["name"]
+        out: list[dict] = []
+        for key in order:
+            group = groups[key]
+            newest = group["runs"][-1]
+            out.append(
+                {
+                    "key": key,
+                    "name": group["name"] or group["peer"] or key,
+                    "peer": group["peer"],
+                    "newest": self.view(newest, LINK_FIELDS),
+                    "age_s": self.age_s(newest),
+                    "runs": [self.view(r, LINK_FIELDS) for r in group["runs"]],
+                }
+            )
+        out.sort(key=lambda g: g["newest"].get("ts") or "", reverse=True)
+        return out
 
     def lan_peers(self, limit: int) -> list[dict]:
         """The LAN runs grouped by the peer they measured, newest peer first.
@@ -883,6 +948,10 @@ class Snapshot:
             # from — one entry per peer, newest activity first.
             "lan_speed": self.view(self.lan_speed, LAN_SPEED_FIELDS),
             "lan_peers": self.lan_peers(LAN_SUMMARY_RUNS),
+            # Per-peer negotiated link health (kind:"link"): `tiny` at 100 or
+            # 1000 Mb/s, with loss and RTT from this host.
+            "link": self.view(self.link, LINK_FIELDS),
+            "link_peers": self.link_peers(LAN_SUMMARY_RUNS),
             "streak": self.streak,
             "last_alert": self.last_alert,
             "config": self.config,
@@ -925,6 +994,8 @@ class Snapshot:
             "drift": self.events.drift.as_dict(),
             "sources": self.sources(),
         }
+        if kind == "link":
+            answer["by_peer"] = self.link_peers(limit)
         if kind == "lan_speed":
             # The flat list is every run; `by_peer` is the same records split by
             # the peer they measured, so the page can draw one chart per link

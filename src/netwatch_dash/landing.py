@@ -278,6 +278,33 @@ function facts(summary, localise) {
   // Separate from Down/Up above, which are the internet: one pair of tiles and
   // one chart per link, so a 2.5 Gb ryzen run is never squashed onto a 1 Gb NAS
   // scale. One pair per peer, newest activity first.
+  // Negotiated link health per peer (kind:"link"): the rate the peer's own NIC
+  // reported, plus loss/RTT from here. This is the tile that catches a
+  // renegotiation to 100 Mb/s, which no throughput or WAN test can see. It is
+  // coloured by the host's own LINK_MIN_MBPS, and stale is amber rather than
+  // green — a stale "1000" is not a current healthy link.
+  const linkMin = Number((summary.config || {}).LINK_MIN_MBPS);
+  const linkPeers = summary.link_peers || [];
+  const linkTiles = linkPeers.length
+    ? linkPeers.flatMap((p) => {
+        const n = p.newest || {};
+        const stale = p.age_s != null && p.age_s > 900;
+        const cls = n.speed_mbps == null ? "" : stale ? "over"
+          : (linkMin && n.speed_mbps < linkMin) ? "bad" : "good";
+        const hint = [
+          n.duplex ? n.duplex + " duplex" : null,
+          n.loss_pct == null ? "loss unknown" : fmt(n.loss_pct, 2) + " % loss",
+          n.rtt_ms == null ? "rtt unknown" : fmt(n.rtt_ms, 2) + " ms",
+          ago(p.age_s),
+          linkMin ? "expect \u2265 " + linkMin + " Mb/s" : null,
+        ].filter(Boolean).join(" \u00b7 ");
+        const speed = n.speed_mbps == null ? "\u2013" : fmt(n.speed_mbps, 0) + " Mb/s";
+        return [
+          fact(`Link ${p.name}`, speed, hint, cls, `peer`),
+        ];
+      })
+    : [fact("Link", "\u2013", "no link sample yet", "", "peer")];
+
   const lanTiles = peers.length
     ? peers.flatMap((p) => {
         const n = p.newest || {};
@@ -312,6 +339,7 @@ function facts(summary, localise) {
     fact("Up", fmt(si.ul_mbps, 1) + " Mbps",
          uww == null ? "no threshold set" : `warn below ${fmt(uww, 0)}`,
          thrCls(si.ul_mbps, uww), "up"),
+    ...linkTiles,
     ...lanTiles,
     fact("en0 errors", String(si.en0_errors == null ? "–" : si.en0_errors),
          si.en0_errors == null ? "no # iferrs in window" : "ierrs+oerrs+coll; zero expected",

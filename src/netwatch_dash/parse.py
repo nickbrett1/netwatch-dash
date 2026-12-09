@@ -42,6 +42,12 @@ SPEED_FIELDS = frozenset({"ts", "kind", "dl_mbps", "ul_mbps", "ping_ms", "server
 LAN_SPEED_FIELDS = frozenset(
     {"ts", "kind", "peer", "peer_name", "dl_mbps", "ul_mbps"}
 )
+# The peer's own NIC rate plus a ping from here. `duplex`, `loss_pct` and
+# `rtt_ms` are optional: an interface read that succeeded but a ping that did
+# not is a real record, and the absent field is the fact.
+LINK_FIELDS = frozenset(
+    {"ts", "kind", "peer", "peer_name", "speed_mbps", "duplex", "loss_pct", "rtt_ms"}
+)
 CSV_TARGETS = frozenset({"gw", "wire", "wl", "net"})
 CSV_MARKERS = frozenset(
     {
@@ -73,6 +79,11 @@ CONFIG_WHITELIST = frozenset(
         # report that RTT alerting is off and why RTT is shown but never moves
         # status (schema §7): it is the config-level form of that decision.
         "RTT_ALERT",
+        # The peer link-health producer (kind:"link"). The threshold is a host
+        # judgement like DL/UL_WARN_MBPS: the dashboard re-states it on the
+        # tile but invents no default.
+        "LINK_MIN_MBPS",
+        "LINK_LOSS_ALERT",
     }
 )
 
@@ -133,6 +144,7 @@ def parse_event(line: str, drift: Drift | None = None) -> dict | None:
         "probe": PROBE_FIELDS,
         "speed": SPEED_FIELDS,
         "lan_speed": LAN_SPEED_FIELDS,
+        "link": LINK_FIELDS,
     }.get(kind)
     if drift:
         if known is None:

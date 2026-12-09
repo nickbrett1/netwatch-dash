@@ -86,6 +86,22 @@ LAN_BIND=""              # peer mode: address to bind the local server to; defau
 #   LAN_PEER_nas=192.168.1.2      LAN_PEER_nas_SSH=nick@192.168.1.2
 #   LAN_PEER_ryzen=192.168.1.69   LAN_PEER_ryzen_SSH=nick@192.168.1.69
 #   LAN_PEER_MODE=peer
+# --- link health (peer's NEGOTIATED speed, not throughput) ------------------
+# A 1 GbE link can train cleanly and still fail unicast when a pair is damaged,
+# and a renegotiated link is invisible to a WAN speed test. These keys read the
+# peer's own ethtool speed over ssh and ping it from here.
+LINKS=""                 # peers to check, space/comma separated (e.g. "tiny")
+LINK_PING_COUNT=10       # pings per sample
+LINK_MIN_MBPS=1000       # alert below this negotiated speed. Set 100 while a
+                         # known cable fault is expected, back to 1000 after the fix.
+LINK_LOSS_ALERT=25       # percent packet loss at or above this alerts
+LINK_IFACE="enp1s0f0"    # default interface on the peer
+LINK_SSH=""              # default ssh target, e.g. nick@192.168.1.77
+# Per-peer overrides, same shape as LAN_PEER_<p>:
+#   LINK_<p>  LINK_<p>_SSH  LINK_<p>_IFACE
+# Example:
+#   LINKS="tiny"
+#   LINK_tiny=192.168.1.77   LINK_tiny_SSH=nick@192.168.1.77
 NTFY_TOPIC=""             # e.g. "nick-netwatch-9f3a" -> phone push via ntfy.sh
 ALERT_COOLDOWN=3600       # seconds between repeat alerts of the same kind
 NOTIFY_MACOS=true         # also show a desktop notification
@@ -407,6 +423,103 @@ cmd_lan_speed() {
   return $rc
 }
 
+# --- link health ----------------------------------------------------------
+link_get() {  # <name> <SUFFIX>   (SUFFIX empty = the address); nothing if unset
+  local var="LINK_${1}${2:+_$2}"
+  printf '%s' "${!var:-}"
+}
+
+link_set() {  # <name> <SUFFIX> <default>
+  local v; v=$(link_get "$1" "$2"); printf '%s' "${v:-$3}"
+}
+
+# ethtool reports "Speed: 1000Mb/s" on a linked port and "Speed: Unknown!" (or
+# "Speed: 4294967295Mb/s" on some drivers) otherwise. Only a real numeric rate
+# counts: `autoselect`/`unknown` must never read as healthy, so they fail here
+# rather than becoming a zero or a gigabit.
+parse_speed() {  # <ethtool output> -> prints Mbps or nothing
+  local s
+  s=$(printf '%s\n' "$1" | awk -F': *' '/^[[:space:]]*Speed:/{print $2; exit}')
+  s=$(printf '%s' "$s" | sed -E 's/[[:space:]]*Mb\/s.*$//')
+  case "$s" in ''|*[!0-9]*) return 1 ;; esac
+  [ "$s" -gt 0 ] && [ "$s" -lt 4294967295 ] || return 1
+  printf '%s' "$s"
+}
+
+parse_duplex() {  # <ethtool output> -> full|half|"" (never invented)
+  local d
+  d=$(printf '%s\n' "$1" | awk -F': *' '/^[[:space:]]*Duplex:/{print $2; exit}')
+  printf '%s' "$d" | tr 'A-Z' 'a-z'
+}
+
+emit_link() {  # <name> <peer> <speed> <duplex> <loss> <rtt>
+  local name="$1" peer="$2" speed="$3" duplex="$4" loss="$5" rtt="$6" frag
+  frag="\"kind\":\"link\",\"peer\":\"$peer\""
+  [ -n "$name" ] && frag="$frag,\"peer_name\":\"$name\""
+  frag="$frag,\"speed_mbps\":$speed"
+  [ -n "$duplex" ] && frag="$frag,\"duplex\":\"$duplex\""
+  [ -n "$loss" ] && frag="$frag,\"loss_pct\":$loss"
+  [ -n "$rtt" ] && frag="$frag,\"rtt_ms\":$rtt"
+  emit "$frag"
+}
+
+run_link_peer() {  # <name> <peer>
+  local name="$1" peer="$2" ssh iface_out speed duplex out loss avg pcount
+  local ssh_target
+  ssh_target=$(link_set "$name" SSH "${LINK_SSH:-nick@$peer}")
+  iface=$(link_set "$name" IFACE "$LINK_IFACE")
+  pcount="${LINK_PING_COUNT:-10}"
+
+  # The negotiated rate is the whole point. A run that cannot read it writes
+  # nothing: unknown is not a value we are allowed to store.
+  iface_out=$(ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new \
+    "$ssh_target" "ethtool $iface 2>/dev/null | grep -E 'Speed|Duplex'" 2>/dev/null)
+  speed=$(parse_speed "$iface_out") || {
+    log "link: '$name' ($peer): no readable speed (${iface_out:-no ssh/ethtool})"
+    return 1
+  }
+  duplex=$(parse_duplex "$iface_out")
+
+  out=$(ping -c "$pcount" -i 0.2 -W 2000 -t 5 "$peer" 2>/dev/null)
+  loss=$(printf '%s' "$out" | awk -F',' '/packet loss/{gsub(/[^0-9.]/,"",$3); print $3; exit}')
+  avg=$(printf '%s' "$out" | awk -F'/' '/round-trip|rtt/{print $5; exit}')
+
+  emit_link "$name" "$peer" "$speed" "$duplex" "${loss:-}" "${avg:-}"
+  log "link: peer=$peer name=${name:-none} speed=${speed}Mbps duplex=${duplex:-none} loss=${loss:-unknown}% rtt=${avg:-unknown}ms"
+
+  if [ "$speed" -lt "${LINK_MIN_MBPS:-1000}" ]; then
+    alert "link-${name:-$peer}" \
+      "LAN link degraded: ${name:-$peer}" \
+      "${name:-$peer} negotiated ${speed} Mb/s (expected ${LINK_MIN_MBPS:-1000}) — check cable/switch port"
+  fi
+  if [ -n "$loss" ] && awk -v l="$loss" -v t="${LINK_LOSS_ALERT:-25}" 'BEGIN{exit !(l>=t)}'; then
+    alert "link-loss-${name:-$peer}" \
+      "LAN packet loss: ${name:-$peer}" \
+      "${name:-$peer} lost ${loss}% of ${pcount} pings at ${speed} Mb/s"
+  fi
+  return 0
+}
+
+cmd_link() {
+  local peers name addr rc=0 ran=0
+  peers=$(printf '%s' "${LINKS:-}" | tr ',' ' ')
+  if [ -z "$(printf '%s' "$peers" | tr -d ' ')" ]; then
+    log "link: no LINKS set"; echo "link: no peer configured" >&2; return 1
+  fi
+  for name in $peers; do
+    addr=$(link_get "$name" "")
+    if [ -z "$addr" ]; then
+      log "link: peer '$name' has no address (set LINK_${name})"
+      echo "link: peer '$name' has no address; set LINK_${name}" >&2
+      rc=1; continue
+    fi
+    ran=$((ran + 1))
+    run_link_peer "$name" "$addr" || rc=1
+  done
+  [ "$ran" -eq 0 ] && return 1
+  return $rc
+}
+
 # --- probe ----------------------------------------------------------------
 # bytes received on iface (monotonic counter, used for a throughput sample)
 iface_rx() {
@@ -672,7 +785,8 @@ case "${1:-probe}" in
   probe)     cmd_probe ;;
   speed)     cmd_speed ;;
   lan-speed) cmd_lan_speed ;;
+  link)      cmd_link ;;
   report)    shift; cmd_report "$@" ;;
   tail)      tail -f "$LOG" ;;
-  *) echo "usage: netwatch {probe|speed|lan-speed|report [n]|tail}" >&2; exit 2 ;;
+  *) echo "usage: netwatch {probe|speed|lan-speed|link|report [n]|tail}" >&2; exit 2 ;;
 esac
