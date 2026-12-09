@@ -456,6 +456,111 @@ def test_lan_runs_group_by_peer(tmp_path):
     assert [g["name"] for g in body["by_peer"]] == ["ryzen", "nas"]
 
 
+def test_link_collection_reads_the_link_events(tmp_path):
+    """`kind: link` samples come back through the same collection shape."""
+    link = json.dumps(
+        {
+            "ts": "2026-12-09T12:23:32Z",
+            "kind": "link",
+            "peer": "192.168.1.77",
+            "peer_name": "tiny",
+            "speed_mbps": 100,
+            "duplex": "full",
+            "loss_pct": 0.0,
+            "rtt_ms": 1.212,
+        }
+    )
+    settings = make_settings(tmp_path, events_text=link)
+    snap = snapshot.build(settings, now=at("2026-12-09T12:28:32Z"))
+
+    body = snap.collection("link", 20)
+
+    assert body["returned"] == 1
+    assert body["in_window"] == 1
+    assert body["links"][0]["peer"] == "192.168.1.77"
+    assert body["links"][0]["peer_name"] == "tiny"
+    assert body["links"][0]["speed_mbps"] == 100
+    assert body["links"][0]["duplex"] == "full"
+    assert body["links"][0]["age_s"] == 300.0
+    # The view is the schema's field set and nothing else, plus the age.
+    assert set(body["links"][0]) == set(snapshot.LINK_FIELDS) | {"age_s"}
+    # Per-peer, like the LAN collection: one section per wire.
+    assert body["by_peer"][0]["name"] == "tiny"
+
+
+def test_link_samples_group_by_peer_address(tmp_path):
+    """Two peers, two tiles; the address is the identity, the name is the heading.
+
+    A peer renamed between samples stays one wire: the first unnamed sample and
+    the later `peer_name` share a group, exactly as the LAN groups do.
+    """
+    link = "\n".join(
+        json.dumps(
+            {
+                "ts": ts,
+                "kind": "link",
+                "peer": peer,
+                "peer_name": name,
+                "speed_mbps": speed,
+                "duplex": "full",
+            }
+        )
+        for ts, peer, name, speed in (
+            ("2026-12-09T12:00:00Z", "192.168.1.77", None, 100),
+            ("2026-12-09T12:05:00Z", "192.168.1.77", "tiny", 1000),
+            ("2026-12-09T12:06:00Z", "192.168.1.69", "ryzen", 2500),
+        )
+    )
+    settings = make_settings(tmp_path, events_text=link)
+    snap = snapshot.build(settings, now=at("2026-12-09T12:10:00Z"))
+
+    groups = {g["key"]: g for g in snap.collection("link", 20)["by_peer"]}
+
+    assert set(groups) == {"192.168.1.77", "192.168.1.69"}
+    assert groups["192.168.1.77"]["name"] == "tiny"
+    assert [r["speed_mbps"] for r in groups["192.168.1.77"]["runs"]] == [100, 1000]
+    # Newest sample per peer, and renewed-first ordering across peers.
+    assert groups["192.168.1.77"]["newest"]["speed_mbps"] == 1000
+    assert groups["192.168.1.77"]["age_s"] == 300.0
+    assert [g["key"] for g in snap.summary()["link_peers"]] == [
+        "192.168.1.69",
+        "192.168.1.77",
+    ]
+
+
+def test_a_link_sample_is_reported_but_never_moves_the_status(tmp_path):
+    """A peer at 100 Mb/s colours its own tile, not the health pill (§7).
+
+    The sample is about one wire to one box, not the forwarded path the status
+    derives from — so even with the host's threshold set well above it, the
+    status stays what the probe said.
+    """
+    link = json.dumps(
+        {
+            "ts": "2026-12-09T12:23:32Z",
+            "kind": "link",
+            "peer": "192.168.1.77",
+            "peer_name": "tiny",
+            "speed_mbps": 100,
+            "duplex": "full",
+            "loss_pct": 0.0,
+            "rtt_ms": 1.2,
+        }
+    )
+    settings = make_settings(
+        tmp_path,
+        events_text=probe("2026-12-09T12:29:00Z") + "\n" + link,
+        config="LINK_MIN_MBPS=1000\n",
+    )
+    snap = snapshot.build(settings, now=at("2026-12-09T12:30:00Z"))
+
+    assert snap.link_sample["speed_mbps"] == 100
+    assert snap.summary()["config"]["LINK_MIN_MBPS"] == "1000"
+    assert snap.status == "ok"
+    # And the reason list says the sample is deliberately not an input.
+    assert any("kind: link" in r for r in snap.status_reason())
+
+
 def test_lan_peer_falls_back_to_the_address_when_unnamed(tmp_path):
     """A legacy single-peer run carries no `peer_name`; the address is the name."""
     lan = json.dumps(
@@ -521,7 +626,9 @@ def test_summary_carries_its_own_evidence(tmp_path):
     assert body["streak"] == 2
     assert set(body["last_alert"]) == {"loss", "rtt"}
     assert body["tz"] == "America/New_York"
-    assert body["sources"]["events"]["lines"] == 4
+    # Every line it was handed, whatever the fixture holds — the point is that
+    # the count is the file's, not a constant the reader stopped maintaining.
+    assert body["sources"]["events"]["lines"] == len(fixture_events().splitlines())
     assert body["sources"]["events"]["truncated"] is False
     # The CSV is named and explicitly not read, rather than absent from the
     # answer: a snapshot built without a rollup never touches the file (schema §3).
@@ -539,6 +646,7 @@ def test_every_endpoint_answers_200(tmp_path):
         "/api/probe?limit=2",
         "/api/speed",
         "/api/lan-speed",
+        "/api/links",
     ):
         response = client.get(url)
         assert response.status_code == 200, url

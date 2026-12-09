@@ -81,6 +81,51 @@ def test_lan_speed_unknown_field_is_counted_not_dropped():
     assert drift.count == 1
 
 
+def test_link_events_are_recognised():
+    """`kind: link` is a known kind, so a peer sample is not counted as drift."""
+    drift = Drift()
+    rec = parse_event(
+        '{"ts":"2026-12-09T12:23:32Z","kind":"link","peer":"192.168.1.77",'
+        '"peer_name":"tiny","speed_mbps":100,"duplex":"full","loss_pct":0.0,'
+        '"rtt_ms":1.212}',
+        drift,
+    )
+    assert rec is not None
+    assert drift.count == 0
+    assert drift.unknown_kinds == []
+    assert drift.unknown_fields == []
+
+
+def test_link_unknown_field_is_counted_not_dropped():
+    """The contract's rule holds for `link` too: a new field is a number."""
+    drift = Drift()
+    parse_event(
+        '{"ts":"2026-12-09T12:23:32Z","kind":"link","peer":"192.168.1.77",'
+        '"speed_mbps":1000,"brand_new":1}',
+        drift,
+    )
+    assert drift.unknown_fields == ["brand_new"]
+    assert drift.count == 1
+
+
+def test_the_link_thresholds_are_read_and_the_peer_wiring_is_not():
+    """Only the two judged thresholds are in the whitelist, not the ssh details.
+
+    `LINK_MIN_MBPS` is what makes the tile say "below what this host expects",
+    so the dashboard must read it. The address and ssh target are the producer's
+    business and are deliberately unreadable from any response.
+    """
+    parsed = parse_config(
+        "LINK_MIN_MBPS=1000\nLINK_LOSS_ALERT=25\n"
+        'LINK_IFACE="enp1s0f0"\nLINK_SSH="nick@192.168.1.77"\n'
+        'LINKS="tiny"\nLINK_tiny=192.168.1.77\n'
+    )
+    assert parsed["LINK_MIN_MBPS"] == "1000"
+    assert parsed["LINK_LOSS_ALERT"] == "25"
+    for hidden in ("LINK_IFACE", "LINK_SSH", "LINKS", "LINK_tiny"):
+        assert hidden not in parsed
+
+
 def test_unknown_field_is_counted_not_dropped():
     drift = Drift()
     rec = parse_event('{"ts":"x","kind":"probe","rtt_ms":1.0,"brand_new":7}', drift)

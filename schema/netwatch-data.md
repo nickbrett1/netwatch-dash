@@ -117,6 +117,51 @@ the status derives from, so a slow LAN run colours its own drill-in tiles and
 nothing else. The dashboard reads it back out of the same `events.jsonl` tail as
 `probe`/`speed` and serves it at `/api/lan-speed`.
 
+### `kind: "link"` (added 2026-12-09)
+```json
+{"ts":"<ISO-UTC Z>","kind":"link","peer":"192.168.1.77","peer_name":"tiny","speed_mbps":100,"duplex":"full","loss_pct":0.0,"rtt_ms":1.212}
+```
+
+One peer's **negotiated link rate**, sampled on a schedule (`netwatch link`,
+every 300 s under launchd), plus a short ping from this host to that peer.
+
+This exists because a renegotiation is the failure that a throughput test is too
+slow and too expensive to catch: a damaged pair in a cable or a marginal switch
+port passes link training at 100 Mb/s and carries traffic perfectly, so nothing
+in a WAN speed test or a `lan_speed` run looks wrong — the wire is simply an
+order of magnitude slower than it was bought to be. Reading the far end's own
+`ethtool` is the cheap, direct answer.
+
+The producer runs on this host and reaches each peer over ssh
+(`ssh <peer> ethtool <iface>`), so `speed_mbps` is what **the peer's** NIC
+negotiated. `loss_pct`/`rtt_ms` are measured **from this host to the peer** over the
+same wire, ten packets.
+
+| Field | Meaning |
+| --- | --- |
+| `peer` | the peer's address — its **identity**, as in `lan_speed` |
+| `peer_name` | optional human label from `LINKS`; the heading, never the identity |
+| `speed_mbps` | the peer's negotiated rate in Mb/s (integer) |
+| `duplex` | `full` / `half`, as `ethtool` reports it |
+| `loss_pct` | ping loss from this host to the peer |
+| `rtt_ms` | ping round-trip average from this host to the peer |
+
+Rules the producer holds, and the consumer relies on:
+
+- **A run that could not happen writes nothing.** No route to the peer, ssh
+  refused, no readable `Speed:` line, an `ethtool` that answers `Unknown!` — all
+  of these log and emit no record. `unknown` is never written as `0` and never
+  coerced to a healthy rate (§6).
+- **A missing figure is omitted, not zeroed.** A peer whose ping did not run
+  still gets its record if the speed was readable, without `loss_pct`/`rtt_ms`.
+- **One record per peer per run**, each carrying its own `peer`, so one peer
+  being unreachable cannot delete another peer's sample.
+
+It is **not a status input** (§7): the sample describes one wire to one box, not
+the forwarded path the status derives from, so a peer at 100 Mb/s colours its own
+tile and nothing else. The dashboard reads it back out of the same `events.jsonl`
+tail as `probe`/`speed` and serves it at `/api/links`, flat and grouped by peer.
+
 ### Rotation
 `events.jsonl.archive-<ts>` files exist — history resets at rotation. Read the
 glob or accept the reset; ~1,900 lines ≈ 7 days at capture.
@@ -205,6 +250,25 @@ LAN_PEER_ryzen=192.168.1.69   LAN_PEER_ryzen_SSH=nick@192.168.1.69
 LAN_PEER_MODE=peer
 ```
 
+The peer-link sampler's keys live there too. Two of them are in the
+dashboard's whitelist because the tile states the host's judgement rather than
+inventing one — `LINK_MIN_MBPS` (the rate a peer is expected to hold; below it
+the tile colours `bad`) and `LINK_LOSS_ALERT` (the producer's own loss alarm
+threshold) — and the rest are unread: `LINKS` (the peers to sample),
+`LINK_<name>` (each peer's address, with optional `LINK_<name>_SSH` /
+`LINK_<name>_IFACE` overrides), and the defaults `LINK_IFACE`, `LINK_SSH`,
+`LINK_PING_COUNT`. Addresses and ssh targets are wiring, not judgement, and are
+never surfaced in a response.
+
+```sh
+# the sill computer, sampled by address; ssh reaches it on the LAN
+LINKS="tiny"
+LINK_tiny=192.168.1.77
+LINK_IFACE=enp1s0f0
+LINK_MIN_MBPS=1000
+LINK_LOSS_ALERT=25
+```
+
 The WAN speed test's own keys (`SPEEDTEST_BIN`, `SPEEDTEST_SERVER_IDS`,
 `SPEEDTEST_RETRY_LOW`, `SPEEDTEST_MAX_RUNS`, added 2026-10-04) live there too and
 are read only by `netwatch speed`; like the LAN keys they are outside the
@@ -248,6 +312,7 @@ network (confirmed: an `rtt` alert fired 2026-09-20T12:54Z).
 | **en0 error counters** | *not recorded yet — see §8* | — | **Health (missing)** — the direct hardware answer |
 | **Throughput** | `kind:speed`; optional Mac↔peer iperf3 | daily | **Health** — capacity; the recommended gw-ICMP replacement |
 | **LAN throughput** | `kind:lan_speed` (iperf3, Mac↔each LAN peer) | daily | Context — the internal wire's capacity, one run per peer (NAS ~1 Gb, ryzen ~2.5 Gb), reported and charted per peer on the drill-in; deliberately **not** a status input, so it never paints the pill |
+| **Peer negotiated rate** | `kind:link` (far end's `ethtool` over ssh, one record per peer) | 300 s | Context — the wire to another box, reported per peer on its own tile; like LAN throughput it is deliberately **not** a status input, so it never paints the pill. Its own alarm (`LINK_MIN_MBPS`, `LINK_LOSS_ALERT`) fires from the producer |
 | **Peer RTT** | probe `peer_ms`, `peer_loss_pct` | 300 s | Health, with the caveat that the peer can itself be busy |
 | **Saturation** | probe `rx_mbps` vs `SAT_MBPS`, `saturated` | 300 s | Context; suppresses latency alarms on a busy link |
 | **Router state** | `# orbi` marker | irregular | Context: `internet_text`, satellites, devices |

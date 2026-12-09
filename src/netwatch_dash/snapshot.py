@@ -282,12 +282,20 @@ class Snapshot:
         return self.age_s(self.lan_speed)
 
     @property
-    def link(self) -> dict | None:
+    def link_sample(self) -> dict | None:
+        """The newest `kind: "link"` sample (negotiated speed, not `media`).
+
+        Named apart from `link()`, the phase-3 panel that answers a different
+        question about the same wire (`/api/link`: the probe's `media` now, and
+        every `# link_change` in the window). This one is the per-peer producer's
+        own reading — the far end's `ethtool Speed` — which is what says a peer
+        renegotiated to 100 Mb/s.
+        """
         return self.events.newest_link
 
     @property
     def link_age_s(self) -> float | None:
-        return self.age_s(self.link)
+        return self.age_s(self.link_sample)
 
     def view(self, record: dict | None, fields: tuple[str, ...]) -> dict | None:
         """A record as the schema describes it, with its age.
@@ -950,7 +958,7 @@ class Snapshot:
             "lan_peers": self.lan_peers(LAN_SUMMARY_RUNS),
             # Per-peer negotiated link health (kind:"link"): `tiny` at 100 or
             # 1000 Mb/s, with loss and RTT from this host.
-            "link": self.view(self.link, LINK_FIELDS),
+            "link": self.view(self.link_sample, LINK_FIELDS),
             "link_peers": self.link_peers(LAN_SUMMARY_RUNS),
             "streak": self.streak,
             "last_alert": self.last_alert,
