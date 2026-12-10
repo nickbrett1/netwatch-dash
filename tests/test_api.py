@@ -488,11 +488,16 @@ def test_link_collection_reads_the_link_events(tmp_path):
     assert body["by_peer"][0]["name"] == "tiny"
 
 
-def test_link_samples_group_by_peer_address(tmp_path):
-    """Two peers, two tiles; the address is the identity, the name is the heading.
+def test_link_samples_group_by_peer_name_not_address(tmp_path):
+    """One configured peer is one tile, even when its address moves.
 
-    A peer renamed between samples stays one wire: the first unnamed sample and
-    the later `peer_name` share a group, exactly as the LAN groups do.
+    2026-12-09: tiny was taken off its broken onboard NIC and DHCP handed the
+    new adapter a different address. Grouping by address drew two cards both
+    headed "tiny", the older one describing a wire that no longer existed — the
+    exact stale-fact failure the page exists to avoid. The peer is the NAME,
+    because that is what the config names; the address is an attribute of it.
+    An unnamed sample still falls back to its address, and `addresses` keeps a
+    move visible instead of merging it away.
     """
     link = "\n".join(
         json.dumps(
@@ -506,9 +511,10 @@ def test_link_samples_group_by_peer_address(tmp_path):
             }
         )
         for ts, peer, name, speed in (
-            ("2026-12-09T12:00:00Z", "192.168.1.77", None, 100),
-            ("2026-12-09T12:05:00Z", "192.168.1.77", "tiny", 1000),
+            ("2026-12-09T12:00:00Z", "192.168.1.77", "tiny", 100),
+            ("2026-12-09T12:05:00Z", "192.168.1.56", "tiny", 1000),
             ("2026-12-09T12:06:00Z", "192.168.1.69", "ryzen", 2500),
+            ("2026-12-09T12:07:00Z", "192.168.9.9", None, 1000),
         )
     )
     settings = make_settings(tmp_path, events_text=link)
@@ -516,15 +522,19 @@ def test_link_samples_group_by_peer_address(tmp_path):
 
     groups = {g["key"]: g for g in snap.collection("link", 20)["by_peer"]}
 
-    assert set(groups) == {"192.168.1.77", "192.168.1.69"}
-    assert groups["192.168.1.77"]["name"] == "tiny"
-    assert [r["speed_mbps"] for r in groups["192.168.1.77"]["runs"]] == [100, 1000]
-    # Newest sample per peer, and renewed-first ordering across peers.
-    assert groups["192.168.1.77"]["newest"]["speed_mbps"] == 1000
-    assert groups["192.168.1.77"]["age_s"] == 300.0
+    # Both of tiny's addresses are one peer; the unnamed sample is its address.
+    assert set(groups) == {"tiny", "ryzen", "192.168.9.9"}
+    assert groups["tiny"]["addresses"] == ["192.168.1.77", "192.168.1.56"]
+    assert [r["speed_mbps"] for r in groups["tiny"]["runs"]] == [100, 1000]
+    # The newest sample is the sample, and the address it was taken at follows it.
+    assert groups["tiny"]["newest"]["speed_mbps"] == 1000
+    assert groups["tiny"]["peer"] == "192.168.1.56"
+    assert groups["tiny"]["age_s"] == 300.0
+    # Newest-first across peers, one card each.
     assert [g["key"] for g in snap.summary()["link_peers"]] == [
-        "192.168.1.69",
-        "192.168.1.77",
+        "192.168.9.9",
+        "ryzen",
+        "tiny",
     ]
 
 
@@ -653,6 +663,43 @@ def test_every_endpoint_answers_200(tmp_path):
         assert response.json(), url
 
     assert len(client.get("/api/probe?limit=2").json()["probes"]) == 2
+
+
+def test_the_api_sends_cors_headers_so_a_browser_can_read_it(tmp_path):
+    """A gethomepage `customapi` widget fetches from the BROWSER, not the server.
+
+    So without `Access-Control-Allow-Origin` the browser discards the response
+    and the tile renders an error chip (found 2026-12-09 when wiring one up).
+    The surface is read-only and GET-only, so `*` is the honest origin: there is
+    no credentialed request here to protect.
+    """
+    client = TestClient(create_app(make_settings(tmp_path, events_text=fixture_events())))
+    origin = "http://192.168.1.56:3000"
+
+    response = client.get("/api/summary", headers={"Origin": origin})
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "*"
+
+    # The preflight a browser sends must be answered, not 405'd — a 405 here is
+    # what a bare FastAPI app returns, and it fails the widget just as surely.
+    preflight = client.options(
+        "/api/summary",
+        headers={"Origin": origin, "Access-Control-Request-Method": "GET"},
+    )
+    assert preflight.status_code == 200
+    assert preflight.headers["access-control-allow-origin"] == "*"
+
+    # The grant must NOT reach the one write endpoint. `/api/rerun` is POST, and
+    # `allow_methods=["GET"]` means a cross-origin POST preflight is refused
+    # outright (400) and never advertises POST — so the CSRF fence documented in
+    # docs/app.md keeps working. Starlette echoes `allow-origin` on the refusal,
+    # which is harmless: the browser still drops the request on the 400.
+    write_preflight = client.options(
+        "/api/rerun/lan-speed",
+        headers={"Origin": origin, "Access-Control-Request-Method": "POST"},
+    )
+    assert write_preflight.status_code == 400
+    assert "POST" not in write_preflight.headers.get("access-control-allow-methods", "")
 
 
 def test_a_limit_outside_the_range_is_rejected(tmp_path):

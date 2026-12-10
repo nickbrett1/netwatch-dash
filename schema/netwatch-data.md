@@ -139,8 +139,8 @@ same wire, ten packets.
 
 | Field | Meaning |
 | --- | --- |
-| `peer` | the peer's address — its **identity**, as in `lan_speed` |
-| `peer_name` | optional human label from `LINKS`; the heading, never the identity |
+| `peer` | the address the sample was taken against — an **attribute**, not the identity (see below) |
+| `peer_name` | human label from `LINKS`; **this is the identity** — one configured peer, one tile |
 | `speed_mbps` | the peer's negotiated rate in Mb/s (integer) |
 | `duplex` | `full` / `half`, as `ethtool` reports it |
 | `loss_pct` | ping loss from this host to the peer |
@@ -156,6 +156,19 @@ Rules the producer holds, and the consumer relies on:
   still gets its record if the speed was readable, without `loss_pct`/`rtt_ms`.
 - **One record per peer per run**, each carrying its own `peer`, so one peer
   being unreachable cannot delete another peer's sample.
+
+**The identity is the name here — unlike `lan_speed`, where it is the address.**
+This is deliberate and was learned the hard way on 2026-12-09: a link peer only
+exists because someone wrote it into the config *by name* (`LINKS="tiny"`,
+`LINK_tiny=192.168.1.77`), so the address is an attribute of the peer and it
+moves. That night tiny's onboard NIC was replaced by a USB adapter and DHCP handed
+it `192.168.1.56`; grouping by address drew **two tiles both headed "tiny"**, the
+older one describing a wire that no longer existed. The consumer therefore groups
+`kind: "link"` by `peer_name` (falling back to `peer` for a record written
+without one), the newest sample is the sample, and the group carries
+`addresses` — every address that peer has been sampled at — so a move stays
+visible rather than being merged away. `lan_speed` keeps address identity because
+it measures one run against one address and nothing is configured by name there.
 
 It is **not a status input** (§7): the sample describes one wire to one box, not
 the forwarded path the status derives from, so a peer at 100 Mb/s colours its own

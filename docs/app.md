@@ -132,7 +132,7 @@ Five things it says, and why each is shaped the way it is:
 | `/api/probe` | the most recent `kind: "probe"` events (oldest first), `?limit=` 1–1000 | **2 — built** |
 | `/api/speed` | the most recent `kind: "speed"` events | **2 — built** |
 | `/api/lan-speed` | the most recent `kind: "lan_speed"` events — the daily Mac↔peer iperf3 runs, charted separately from the WAN runs and from each other (one axis per link). Carries the flat `lan_speeds` list and `by_peer`, the same records grouped by the peer's address (one section per wire, headed with its `peer_name` when named), so a 2.5 Gb peer is never drawn on a 1 Gb peer's scale | **2 — built** |
-| `/api/links` | the most recent `kind: "link"` samples — one record per peer per run, carrying the **peer's own** negotiated rate (`ethtool` over ssh) plus ping loss/RTT from here. Carries the flat `links` list and `by_peer`, the same records grouped by the peer's address (`peer_name` heads the group when the peer is named), which is what the Now tiles are built from. Not a status input (§7): a peer at 100 Mb/s colours its own tile and nothing else | **2 — built** |
+| `/api/links` | the most recent `kind: "link"` samples — one record per peer per run, carrying the **peer's own** negotiated rate (`ethtool` over ssh) plus ping loss/RTT from here. Carries the flat `links` list and `by_peer`, the same records grouped by the peer's **name** (the address is an attribute that moves; `addresses` lists every one sampled), which is what the Now tiles are built from. Not a status input (§7): a peer at 100 Mb/s colours its own tile and nothing else | **2 — built** |
 | `/api/link` | `media` history and the `# link_change` markers — renegotiation / bad-cable, **for this host's own interface** | 3 |
 | `/api/localise` | which segment is at fault: the csv targets (`gw`/`wire`/`wl`/`net`) with their history (`series` — per minute for the newest six hours, hourly beyond, each row carrying `bucket_s`) and `# iferrs` deltas, with the `reading` verdict **and the fault condition it came from** (§7.1) | 3 |
 | `/api/incidents` | the `# loss` / `# burst_*` markers, `.last_alert`, `.rtt_streak` | 3 |
@@ -172,11 +172,12 @@ sentence — no `launchctl` on the host, the job not loaded, a timeout:
 Three fences, because this is the only write on an unauthenticated surface:
 
 - **A fixed job table**, never assembled from the request (above).
-- **A required header**, `X-Netwatch-Rerun: 1`. A `403` without it. A cross-origin
-  form cannot set a custom header without a CORS preflight, which this app never
-  answers, so a page the reader merely visited cannot start a bandwidth test
-  behind their back. It is a CSRF fence, not authentication; the bind address is
-  still the whole of the access control.
+- **A required header**, `X-Netwatch-Rerun: 1`. A `403` without it. The CORS
+  grant is `allow_methods=["GET"]` (added 0.1.46 so a browser can read the JSON
+  for a gethomepage `customapi` tile), so a cross-origin POST preflight is
+  refused with `400` and never advertises `POST` — a page the reader merely
+  visited cannot start a bandwidth test behind their back. It is a CSRF fence,
+  not authentication; the bind address is still the whole of the access control.
 - **A per-check cooldown**, 120 s by default, held in the process. A bandwidth
   test saturates the link it is measuring, so a retry loop would corrupt the very
   numbers the button exists to refresh. A second call inside the window is

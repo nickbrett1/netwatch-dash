@@ -31,6 +31,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 
 from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 
 from . import buildinfo, csvrollup, snapshot
@@ -120,6 +121,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # dashboard restarts. That is the right scope: it exists to stop a burst of
     # clicks saturating the link, not to enforce a schedule.
     app.state.runner = Runner()
+
+    # The API is read-only, GET-only and bound to one interface, and it exists to
+    # be drawn somewhere else: the gethomepage `customapi` widget fetches from the
+    # BROWSER, not from the homepage server, so without these headers a browser
+    # blocks the response and the tile renders an error chip (2026-12-09).
+    # `*` is the honest origin here — any page on the tailnet may read numbers
+    # that are already on the tile. Nothing here mutates, so there is no
+    # credentialed request to protect.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["GET"],
+        allow_headers=["*"],
+    )
 
     def snap(now: datetime | None = None) -> snapshot.Snapshot:
         return snapshot.build_with_csv(app.state.settings, app.state.csv, now)

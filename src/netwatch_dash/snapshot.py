@@ -336,36 +336,48 @@ class Snapshot:
     def link_peers(self, limit: int) -> list[dict]:
         """The link samples grouped by peer, newest activity first.
 
-        Same identity rule as `lan_peers`: the ADDRESS is the peer, the name is
-        only the heading. One entry per peer, carrying its newest sample, the
-        age of that sample, and the runs in the window.
+        The NAME is the peer here, NOT the address — the opposite of
+        `lan_peers`, and deliberately. A link peer exists because someone wrote
+        it into the config by name (`LINKS="tiny"`, `LINK_tiny=<address>`); the
+        address is an attribute of that peer, and it moves. Grouping by address
+        put two cards headed "tiny" on the page the first time tiny changed IP
+        (2026-12-09, 192.168.1.77 → .56), and the older card went on describing a
+        wire that no longer existed — the same stale-fact failure the page is
+        meant to avoid.
+
+        So: one card per configured peer. The newest sample is the sample, and
+        `addresses` records every address that peer has been sampled at, so a
+        move stays visible instead of being silently merged away.
         """
         records = self.events.links[-limit:] if limit > 0 else []
         groups: dict[str, dict] = {}
         order: list[str] = []
         for record in records:
-            key = str(record.get("peer") or record.get("peer_name") or "unknown")
+            key = str(record.get("peer_name") or record.get("peer") or "unknown")
             group = groups.get(key)
             if group is None:
                 group = groups[key] = {
                     "key": key,
                     "name": record.get("peer_name") or None,
-                    "peer": record.get("peer"),
                     "runs": [],
+                    "addresses": [],
                 }
                 order.append(key)
             group["runs"].append(record)
-            group["peer"] = record.get("peer") or group["peer"]
             group["name"] = record.get("peer_name") or group["name"]
+            address = record.get("peer")
+            if address and address not in group["addresses"]:
+                group["addresses"].append(address)
         out: list[dict] = []
         for key in order:
             group = groups[key]
-            newest = group["runs"][-1]
+            newest = max(group["runs"], key=lambda r: str(r.get("ts") or ""))
             out.append(
                 {
                     "key": key,
-                    "name": group["name"] or group["peer"] or key,
-                    "peer": group["peer"],
+                    "name": group["name"] or newest.get("peer") or key,
+                    "peer": newest.get("peer"),
+                    "addresses": group["addresses"],
                     "newest": self.view(newest, LINK_FIELDS),
                     "age_s": self.age_s(newest),
                     "runs": [self.view(r, LINK_FIELDS) for r in group["runs"]],
