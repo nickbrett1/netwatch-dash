@@ -81,8 +81,11 @@ cable or a failing switch port caps the LAN while the WAN test still reads
 healthy.
 
 **One run per peer.** The host names the peers it tests in `LAN_PEERS`
-(`nas ryzen`), and each writes its own record: a 1 Gb NAS and a 2.5 Gb ryzen are
-two different wires, measured and charted apart. `peer` is the address, always
+(`nas ryzen hub`), and each writes its own record: a 1 Gb NAS and the 2.5 Gb
+ryzen/hub are different wires, measured and charted apart. Adding a peer is
+purely host config — the dashboard holds no peer list, so a new `LAN_PEERS`
+entry gets its own `/api/lan-speed` `by_peer` group, chart section and Now
+tiles with no consumer change. `peer` is the address, always
 present, and is the peer's **identity** — the thing that was measured.
 `peer_name` (added 2026-10-16) is the human label from `LAN_PEERS` and is
 **optional** — a host that never set `LAN_PEERS` runs the single
@@ -256,12 +259,27 @@ dashboard's whitelist, so the dashboard neither reads nor reports them. With
 the event as `peer_name` is the `<p>` token itself.
 
 ```sh
-# the NAS on 1 Gb, ryzen on 2.5 Gb, both reached over ssh (peer mode)
-LAN_PEERS="nas ryzen"
+# the NAS on 1 Gb, ryzen and hub on 2.5 Gb, all reached over ssh (peer mode)
+LAN_PEERS="nas ryzen hub"
 LAN_PEER_nas=192.168.1.2      LAN_PEER_nas_SSH=nick@192.168.1.2
 LAN_PEER_ryzen=192.168.1.69   LAN_PEER_ryzen_SSH=nick@192.168.1.69
+LAN_PEER_hub=<hub-address>    LAN_PEER_hub_SSH=nick@<hub-address>
 LAN_PEER_MODE=peer
 ```
+
+To add a peer (for example `hub`), the host config needs three things: its
+name appended to `LAN_PEERS`, its LAN address in `LAN_PEER_<name>`, and an ssh
+target in `LAN_PEER_<name>_SSH` for `peer` mode (plus `LAN_PEER_<name>_IPERF`
+if iperf3 on that peer needs a wrapper, e.g. a container). The address, ssh
+target and interface are host wiring and have no safe default — do not guess
+them. The existing `com.nickbrett.netwatch.lan-speed` job runs every entry in
+`LAN_PEERS`, so no new launchd job or schedule is needed. A 2.5 Gb peer needs
+no consumer change either: its events carry the measured Mbps (typically
+~2,300–2,350) and its chart's axis is its own. If the peer's NEGOTIATED rate
+should also appear as a `Link <name>` tile, add it to `LINKS` with
+`LINK_<name>=<address>` (and `LINK_<name>_IFACE` when it is not the default
+`LINK_IFACE`); `LINK_MIN_MBPS` is global, so the tile only turns `bad` below
+that shared threshold.
 
 The peer-link sampler's keys live there too. Two of them are in the
 dashboard's whitelist because the tile states the host's judgement rather than
@@ -324,7 +342,7 @@ network (confirmed: an `rtt` alert fired 2026-09-20T12:54Z).
 | **Link rate** | probe `media` + `# link_change` | 300 s | **Health** — renegotiation / bad-cable canary |
 | **en0 error counters** | *not recorded yet — see §8* | — | **Health (missing)** — the direct hardware answer |
 | **Throughput** | `kind:speed`; optional Mac↔peer iperf3 | daily | **Health** — capacity; the recommended gw-ICMP replacement |
-| **LAN throughput** | `kind:lan_speed` (iperf3, Mac↔each LAN peer) | daily | Context — the internal wire's capacity, one run per peer (NAS ~1 Gb, ryzen ~2.5 Gb), reported and charted per peer on the drill-in; deliberately **not** a status input, so it never paints the pill |
+| **LAN throughput** | `kind:lan_speed` (iperf3, Mac↔each LAN peer) | daily | Context — the internal wire's capacity, one run per peer (NAS ~1 Gb, ryzen and hub ~2.5 Gb), reported and charted per peer on the drill-in; deliberately **not** a status input, so it never paints the pill |
 | **Peer negotiated rate** | `kind:link` (far end's `ethtool` over ssh, one record per peer) | 300 s | Context — the wire to another box, reported per peer on its own tile; like LAN throughput it is deliberately **not** a status input, so it never paints the pill. Its own alarm (`LINK_MIN_MBPS`, `LINK_LOSS_ALERT`) fires from the producer |
 | **Peer RTT** | probe `peer_ms`, `peer_loss_pct` | 300 s | Health, with the caveat that the peer can itself be busy |
 | **Saturation** | probe `rx_mbps` vs `SAT_MBPS`, `saturated` | 300 s | Context; suppresses latency alarms on a busy link |

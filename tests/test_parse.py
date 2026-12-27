@@ -69,6 +69,22 @@ def test_lan_speed_peer_name_is_recognised():
     assert drift.count == 0
 
 
+def test_a_hub_peer_run_is_a_known_lan_speed_record():
+    """Any LAN_PEERS label — hub, ryzen, nas — is data, never a schema change."""
+    drift = Drift()
+    rec = parse_event(
+        '{"ts":"2026-12-21T04:12:00Z","kind":"lan_speed","peer":"192.168.1.50",'
+        '"peer_name":"hub","dl_mbps":2365.0,"ul_mbps":2360.0}',
+        drift,
+    )
+    assert rec is not None
+    assert rec["peer_name"] == "hub"
+    assert rec["dl_mbps"] == 2365.0
+    assert drift.unknown_fields == []
+    assert drift.unknown_kinds == []
+    assert drift.count == 0
+
+
 def test_lan_speed_unknown_field_is_counted_not_dropped():
     """The contract's rule holds for the new kind too: a new field is a number."""
     drift = Drift()

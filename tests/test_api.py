@@ -456,6 +456,50 @@ def test_lan_runs_group_by_peer(tmp_path):
     assert [g["name"] for g in body["by_peer"]] == ["ryzen", "nas"]
 
 
+def test_a_third_peer_hub_is_charted_apart_at_its_own_2_5gb_scale(tmp_path):
+    """Adding a peer is data, not code: hub joins NAS and ryzen as its own link.
+
+    The dashboard holds no peer list — the peers come from the producer's
+    `LAN_PEERS` label on each `lan_speed` event — so a third peer named "hub"
+    gets its own group, its own /api/lan-speed section and its own Now tiles
+    exactly as ryzen did. Its 2.5 Gb reading is carried through untouched
+    (never clamped or squashed onto the 1 Gb NAS's scale), and the per-peer
+    chart picks its own axis maximum from the runs it holds.
+    """
+    lan = "\n".join(
+        json.dumps(
+            {"ts": ts, "kind": "lan_speed", "peer": peer, "peer_name": name,
+             "dl_mbps": dl, "ul_mbps": ul}
+        )
+        for ts, peer, name, dl, ul in (
+            ("2026-12-20T04:10:00Z", "192.168.1.2", "nas", 941.2, 938.7),
+            ("2026-12-20T04:11:00Z", "192.168.1.69", "ryzen", 2340.0, 2351.0),
+            ("2026-12-20T04:12:00Z", "192.168.1.50", "hub", 2350.0, 2345.0),
+            ("2026-12-21T04:10:00Z", "192.168.1.2", "nas", 930.0, 925.0),
+            ("2026-12-21T04:11:00Z", "192.168.1.69", "ryzen", 2360.0, 2355.0),
+            ("2026-12-21T04:12:00Z", "192.168.1.50", "hub", 2365.0, 2360.0),
+        )
+    )
+    settings = make_settings(tmp_path, events_text=lan)
+    snap = snapshot.build(settings, now=at("2026-12-21T12:00:00Z"))
+
+    body = snap.collection("lan_speed", 20)
+    groups = {g["name"]: g for g in body["by_peer"]}
+
+    assert set(groups) == {"nas", "ryzen", "hub"}
+    # hub is its own wire, keyed by its own address, holding only its own runs.
+    assert groups["hub"]["key"] == "192.168.1.50"
+    assert [r["dl_mbps"] for r in groups["hub"]["runs"]] == [2350.0, 2365.0]
+    # The 2.5 Gb figure is reported as measured — not capped at 1000 Mbps.
+    assert groups["hub"]["newest"]["dl_mbps"] == 2365.0
+    assert groups["hub"]["newest"]["ul_mbps"] == 2360.0
+    # Every peer gets a Now tile group, including the newly added one.
+    summary_peers = {p["name"] for p in snap.summary()["lan_peers"]}
+    assert summary_peers == {"nas", "ryzen", "hub"}
+    # And it is never a status input — only the WAN speed run is (§7).
+    assert any("lan_speed" in r for r in snap.status_reason())
+
+
 def test_link_collection_reads_the_link_events(tmp_path):
     """`kind: link` samples come back through the same collection shape."""
     link = json.dumps(

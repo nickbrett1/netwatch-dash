@@ -163,8 +163,9 @@ const INFO = {
       "the wired LAN. This is the internal wire's capacity — the switch and the " +
       "cable between two boxes we own — not the internet, so it is a separate " +
       "measurement from Down/Up above and never moves the status. Each peer is " +
-      "charted on its own: the NAS is a gigabit peer (~900 Mbps) while ryzen sits " +
-      "on a 2.5 Gb link (~2,300 Mbps), so the two cannot share one scale. " +
+      "charted on its own: the NAS is a gigabit peer (~900 Mbps) while ryzen and " +
+      "hub sit on a 2.5 Gb link (~2,300 Mbps), so they cannot share one scale. " +
+      "A link expected to max out 2.5 Gb should read near 2,300–2,350 Mbps. " +
       "Expected is close to the slower of the two ends' link rate; a figure far " +
       "below it points at a bad cable, a bad switch port or a renegotiated link, " +
       "which is exactly what a WAN speed test cannot see." },
@@ -246,7 +247,8 @@ function facts(summary, localise) {
   // The per-peer LAN runs, from the summary. Each is a measurement, not a status
   // input, so its tiles are never coloured — but each is still aged, because a
   // stale throughput figure that looks current is the same defect as an
-  // unqualified green light. One pair of tiles per peer (NAS, ryzen, …).
+  // unqualified green light. One pair of tiles per peer (NAS, ryzen, hub, …),
+  // whatever names the producer's LAN_PEERS writes — the page holds no list.
   const peers = summary.lan_peers || [];
   const excessLimit = si.forwarded_excess_ms;
   // The fault comes from the server (`reading.fault`), not from re-deciding the
@@ -276,8 +278,8 @@ function facts(summary, localise) {
 
   // The internal wire, measured daily between this Mac and each peer we own.
   // Separate from Down/Up above, which are the internet: one pair of tiles and
-  // one chart per link, so a 2.5 Gb ryzen run is never squashed onto a 1 Gb NAS
-  // scale. One pair per peer, newest activity first.
+  // one chart per link, so a 2.5 Gb peer (ryzen, hub) is never squashed onto a
+  // 1 Gb NAS scale. One pair per peer, newest activity first.
   // Negotiated link health per peer (kind:"link"): the rate the peer's own NIC
   // reported, plus loss/RTT from here. This is the tile that catches a
   // renegotiation to 100 Mb/s, which no throughput or WAN test can see. It is
@@ -431,10 +433,10 @@ function speedChart(data, warn) {
     (servers.length > 1 ? ` · server changed: ${servers.join(" → ")}` : "");
 }
 
-// One LAN section per peer, over the runs from `/api/lan-speed`. The NAS and
-// ryzen are different links with different ceilings (~1 Gb vs ~2.5 Gb), so each
-// gets its own chart on its own scale rather than sharing one axis where the
-// faster peer would flatten the slower. No warn line on any of them — a LAN test
+// One LAN section per peer, over the runs from `/api/lan-speed`. The peers are
+// different links with different ceilings (~1 Gb NAS vs ~2.5 Gb ryzen/hub), so
+// each gets its own chart on its own scale rather than sharing one axis where
+// the faster peer would flatten the slower. No warn line on any of them — a LAN test
 // has no host threshold to draw (it is a measurement, not a status input), and a
 // threshold invented here would be a second opinion about the wire that nothing
 // else agrees with.
