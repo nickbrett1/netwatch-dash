@@ -30,6 +30,18 @@ LANDING_HTML = """<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>netwatch-dash</title>
+<!-- Add to Home Screen on iOS. The touch icon is the generated 180x180 PNG
+     (iOS ignores SVG here and masks the corners itself); the SVG and ICO are
+     the tab favicons; the manifest carries the standalone/theme metadata. -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="netwatch">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0f1117">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/x-icon" href="/favicon.ico">
+<link rel="manifest" href="/manifest.webmanifest">
 <style>
   :root { color-scheme: dark; --line: #23262f; --dim: #9aa0aa; }
   body { margin: 0; font: 14px/1.5 -apple-system, system-ui, sans-serif;

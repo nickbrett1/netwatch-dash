@@ -39,6 +39,27 @@ and reads `/healthz` back, so "the flags answer" and "the app serves" are two
 separate verdicts rather than one check standing in for the other
 (`docs/release-payload.md`, "At smoke time").
 
+## The app icon
+
+The landing page is installable to an iOS/Android home screen, and the icon is
+**generated in Python** (`src/netwatch_dash/icons.py`) rather than shipped as a
+file: the payload has no static directory, and a module needs no package-data
+wiring or build step. The icon is a dark screen with a green→blue network pulse
+(the chart colours) whose ends are nodes.
+
+| Route | Answer |
+| --- | --- |
+| `/apple-touch-icon.png`, `/apple-touch-icon-precomposed.png` | 180x180 opaque RGB PNG — iOS discards alpha, so it is opaque by construction |
+| `/icon-512.png` | 512x512 PNG for the manifest |
+| `/favicon.svg` | the same motif as vector (rounded rect for the tab) |
+| `/favicon.ico` | 16/32/64 PNG-in-ICO entries |
+| `/manifest.webmanifest` | name, short_name, standalone display, theme/background `#0f1117`, the two icons |
+
+The `<head>` links all of these and sets `apple-mobile-web-app-capable`,
+`apple-mobile-web-app-title`, `apple-mobile-web-app-status-bar-style` and
+`theme-color`. Nothing sits at these paths before; the routes are part of the
+app, so a redeploy/restart of the payload serves them — no extra deploy step.
+
 ## Configuration
 
 Nothing is required and nothing is compiled in. `deploy/install-host.sh` writes
